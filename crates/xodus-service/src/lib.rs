@@ -23,6 +23,12 @@ mod utils;
 const XML_MAGIC: u32 = 0x58445358;
 const PROTO_MAGIC: u32 = 0x58445350;
 
+/// Whether the service renews the device token at its start. Only the exact
+/// value "1" of XODUS_FORCE_OFFLINE turns the renewal off.
+fn renews_device_credentials(force_offline: Option<&str>) -> bool {
+    force_offline != Some("1")
+}
+
 /// Runs the service until Ctrl+C or SIGINT. The socket path is
 /// `$XODUS_SOCKET`, or `xodus.sock` in the runtime folder.
 /// The caller sets up tracing. Returns the process exit code.
@@ -32,11 +38,20 @@ pub async fn run() -> i32 {
         return 1;
     }
     let tokens = Arc::new(TokenManager::with_keychain_and_memory());
-    if let Err(error) =
-        xodus::tokens::device::ensure_device_credentials(&reqwest::Client::new(), &tokens).await
-    {
-        error.report();
-        return 1;
+    // An offline game start never contacts Microsoft (`run --offline`). The
+    // launcher sets XODUS_FORCE_OFFLINE=1 for the service of such a start:
+    // the device token cannot be renewed then, and the service continues with
+    // the stored one. Requests that need Microsoft fail until the launcher
+    // starts the service again while online.
+    if renews_device_credentials(std::env::var("XODUS_FORCE_OFFLINE").ok().as_deref()) {
+        if let Err(error) =
+            xodus::tokens::device::ensure_device_credentials(&reqwest::Client::new(), &tokens).await
+        {
+            error.report();
+            return 1;
+        }
+    } else {
+        eprintln!("Offline start: the service uses the stored device token without renewal.");
     }
     let xodus::models::secrets::Token::Legacy(device_token) = (match tokens.get_device_sts_token() {
         Ok(token) => token,
@@ -98,4 +113,18 @@ pub async fn run() -> i32 {
 
     _ = tokio::fs::remove_file(socket_path).await;
     0
+}
+
+#[cfg(test)]
+mod offline_start_tests {
+    use super::renews_device_credentials;
+
+    #[test]
+    fn only_an_offline_start_skips_the_device_token_renewal() {
+        assert!(renews_device_credentials(None));
+        assert!(renews_device_credentials(Some("")));
+        assert!(renews_device_credentials(Some("0")));
+        assert!(renews_device_credentials(Some("true")));
+        assert!(!renews_device_credentials(Some("1")));
+    }
 }

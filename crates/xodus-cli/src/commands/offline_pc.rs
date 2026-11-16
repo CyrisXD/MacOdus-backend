@@ -35,6 +35,17 @@ fn diagnostic(stage: &str, status: u16) {
     eprintln!("NEXUS_OFFLINE_PC_V1 {stage} {status}");
 }
 
+/// The cause of a failed sign-in step, for the log of the app. Short, and
+/// without long values: a token must not go into a log.
+fn detail(error: &str) {
+    let words: Vec<&str> = error
+        .split_whitespace()
+        .map(|word| if word.len() > 120 { "<long value removed>" } else { word })
+        .collect();
+    let text: String = words.join(" ").chars().take(600).collect();
+    eprintln!("NEXUS_OFFLINE_PC_V1 detail {text}");
+}
+
 pub async fn run(
     client: &reqwest::Client,
     tokens: &TokenManager,
@@ -53,8 +64,9 @@ pub async fn run(
     let (_authenticator, sisu, device) =
         match xodus::auth::do_sisu(client, tokens, CLIENT_ID, TITLE_ID).await {
             Ok(result) => result,
-            Err(_) => {
+            Err(error) => {
                 diagnostic("device-sign-in", 0);
+                detail(&format!("{error:?}"));
                 eprintln!("Xbox device sign-in for the offline-permission request failed. Check your connection and sign-in.");
                 return ExitCode::FAILURE;
             }
@@ -68,8 +80,9 @@ pub async fn run(
     .await
     {
         Ok(token) => token,
-        Err(_) => {
+        Err(error) => {
             diagnostic("xsts", 0);
+            detail(&format!("{error:?}"));
             eprintln!("Xbox authorization for the offline-permission request failed. Check your connection and sign-in.");
             return ExitCode::FAILURE;
         }
