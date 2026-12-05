@@ -96,6 +96,7 @@ struct State {
     paused: bool,
     files: HashMap<usize, (u64, u64)>,
     traffic: Option<(u64,u64)>,
+    anti_cheat: Vec<&'static str>,
 }
 
 impl State {
@@ -149,6 +150,10 @@ impl State {
                 };
                 return true;
             }
+            ProgressEvent::AntiCheat { names } => {
+                self.anti_cheat = names;
+                return true;
+            }
             ProgressEvent::Paused { paused } => {
                 self.paused = paused;
                 return true;
@@ -169,6 +174,9 @@ impl State {
             "completedBytes": self.completed, "totalBytes": self.total,
             "bytesPerSecond": rate,
         });
+        if !self.anti_cheat.is_empty() {
+            value["antiCheat"] = self.anti_cheat.clone().into();
+        }
         if let Some((network,reused))=self.traffic {
             value["networkBytes"]=network.into(); value["reusedBytes"]=reused.into();
         }
@@ -311,5 +319,13 @@ mod tests {
         state.apply(ProgressEvent::Completed { success: false });
         assert_eq!(state.record(2, 0)["phase"], "failed");
         assert_eq!(state.completed, 30);
+    }
+
+    #[test]
+    fn streaming_progress_names_the_anti_cheat_only_when_the_package_has_one() {
+        let mut state = State { phase: "metadata", ..Default::default() };
+        assert!(state.record(1, 0).get("antiCheat").is_none());
+        assert!(state.apply(ProgressEvent::AntiCheat { names: vec!["Easy Anti-Cheat"] }));
+        assert_eq!(state.record(2, 0)["antiCheat"], serde_json::json!(["Easy Anti-Cheat"]));
     }
 }

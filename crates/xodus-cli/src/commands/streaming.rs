@@ -21,6 +21,8 @@ use crate::package::get_packages;
 mod progress;
 #[path = "streaming_resume.rs"]
 mod resume;
+#[path = "streaming_anti_cheat.rs"]
+mod anti_cheat;
 #[path = "streaming_failure.rs"]
 mod failure;
 #[path = "streaming_update.rs"]
@@ -74,6 +76,8 @@ enum ProgressEvent {
     Paused { paused: bool },
     Completed { success: bool },
     Traffic { network: u64, reused: u64 },
+    /// The anti-cheat services that the package ships (from its file list).
+    AntiCheat { names: Vec<&'static str> },
 }
 
 pub async fn run(
@@ -279,6 +283,9 @@ where
                 ProgressEvent::UpdateStatus { name } => {
                     total_progess.set_message(name);
                 }
+                ProgressEvent::AntiCheat { names } => {
+                    multi_progress.println(format!("Anti-cheat: {}", names.join(", "))).ok();
+                }
                 ProgressEvent::Paused { .. } | ProgressEvent::Traffic { .. } => {}
                 ProgressEvent::Completed { .. } => break,
             }
@@ -389,6 +396,12 @@ where
             Err(error) => { failure::report_metadata(error.as_ref()); return ExitCode::FAILURE; }
         };
         rfiles.extend(sfiles);
+    }
+
+    // Before any game data downloads, so that the app can ask the player first.
+    let anti_cheat = anti_cheat::find(rfiles.keys());
+    if !anti_cheat.is_empty() {
+        tx.send(ProgressEvent::AntiCheat { names: anti_cheat }).await.ok();
     }
 
     let file = OpenOptions::new()
